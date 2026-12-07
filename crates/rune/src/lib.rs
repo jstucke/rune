@@ -160,6 +160,8 @@ pub use el::rule;
 pub use el::spacer;
 pub use el::text;
 pub use el::text_input;
+pub use email::EmailComposed;
+pub use email::EmailMessage;
 pub use file_dialog::FileDialogError;
 pub use file_dialog::FileDialogFilesResult;
 pub use file_dialog::FileDialogKind;
@@ -317,8 +319,6 @@ pub use print::PrintRequest;
 pub use print::PrintSent;
 pub use print::PrintSettings;
 pub use print::PrintSetup;
-pub use email::EmailComposed;
-pub use email::EmailMessage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use quit::exit_deadline;
 pub use quit::fast_exit;

@@ -1,6 +1,6 @@
-//! xdg-desktop-portal Print, and Email for `Tx::compose_email`, over zbus. Like the FileChooser client (`file_dialog/portal.rs`),
-//! each step runs on the shared portal worker (`platform::portal::spawn`), and dropping its
-//! future closes the portal request.
+//! xdg-desktop-portal Print, and Email for `Tx::compose_email`, over zbus. Like the FileChooser
+//! client (`file_dialog/portal.rs`), each step runs on the shared portal worker
+//! (`platform::portal::spawn`), and dropping its future closes the portal request.
 use crate::email::{self, EmailComposed, EmailMessage};
 use super::{PageSetup, PageSetupValue, PrintAnswer, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
 use crate::platform::portal::{self, DEST, PATH, RequestError, RequestTimeouts};

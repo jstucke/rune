@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crate::Tx;
-use crate::email::EmailComposed;
+use crate::email::{EmailComposed, EmailMessage};
 #[cfg(doc)]
 use crate::runtime::RuntimeCore;
 
@@ -155,7 +155,7 @@ pub enum PrintRequest<'a> {
     Prepare(&'a PrintOptions),
     Send(&'a PrintJob),
     /// A new email ([`Tx::compose_email`]), which shares the print steps' queue.
-    Email(&'a crate::email::EmailMessage),
+    Email(&'a EmailMessage),
 }
 
 /// A step's answer, to the callback of the step that asked.
@@ -163,14 +163,14 @@ pub enum PrintRequest<'a> {
 pub(crate) enum PrintAnswer {
     Prepared(PrintPrepared),
     Sent(PrintSent),
-    Emailed(crate::email::EmailComposed),
+    Emailed(EmailComposed),
 }
 
 #[derive(Clone)]
 pub(crate) enum Step {
     Prepare(Arc<PrintOptions>),
     Send(Arc<PrintJob>),
-    Email(Arc<crate::email::EmailMessage>),
+    Email(Arc<EmailMessage>),
 }
 
 impl Step {

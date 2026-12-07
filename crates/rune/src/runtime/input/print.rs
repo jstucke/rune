@@ -24,7 +24,7 @@ impl RuntimeCore {
 
     /// Answers the new email asked for with [`Tx::compose_email`] as the portal would; see
     /// [`RuntimeCore::resolve_print_dialog`].
-    pub fn resolve_email(&mut self, composed: crate::email::EmailComposed) -> Result<(), PrintError> {
+    pub fn resolve_email(&mut self, composed: EmailComposed) -> Result<(), PrintError> {
         let id = self.print_step_id(|r| matches!(r, PrintRequest::Email(_)), "no email is being composed")?;
         self.answer_print(id, PrintAnswer::Emailed(composed));
         Ok(())
