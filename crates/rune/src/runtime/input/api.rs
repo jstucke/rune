@@ -538,6 +538,10 @@ impl<S: 'static> Runtime<S> {
     pub fn resolve_print_job(&mut self, sent: crate::print::PrintSent) -> Result<(), crate::print::PrintError> {
         self.core_mut().resolve_print_job(sent)
     }
+    #[inline(always)]
+    pub fn resolve_email(&mut self, composed: crate::email::EmailComposed) -> Result<(), crate::print::PrintError> {
+        self.core_mut().resolve_email(composed)
+    }
 
     #[inline(always)]
     pub fn text_selection(&self) -> Option<(&str, std::ops::Range<usize>)> { self.core().text_selection() }

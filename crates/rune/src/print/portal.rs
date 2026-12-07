@@ -1,6 +1,7 @@
-//! xdg-desktop-portal Print over zbus. Like the FileChooser client (`file_dialog/portal.rs`),
+//! xdg-desktop-portal Print, and Email for `Tx::compose_email`, over zbus. Like the FileChooser client (`file_dialog/portal.rs`),
 //! each step runs on the shared portal worker (`platform::portal::spawn`), and dropping its
 //! future closes the portal request.
+use crate::email::{self, EmailComposed, EmailMessage};
 use super::{PageSetup, PageSetupValue, PrintAnswer, PrintPrepared, PrintSent, PrintSettings, PrintSetup, Step};
 use crate::platform::portal::{self, DEST, PATH, RequestError, RequestTimeouts};
 use super::parent::ParentWindow;
@@ -13,6 +14,7 @@ use std::time::Duration;
 use zbus::{Connection, Proxy, zvariant::{Fd, OwnedValue, Value}};
 
 const INTERFACE: &str = "org.freedesktop.portal.Print";
+const EMAIL_INTERFACE: &str = "org.freedesktop.portal.Email";
 /// Connecting, D-Bus activation of the portal and the method call. The reader's choice, and the
 /// print service taking the job, have no timeout.
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -86,6 +88,44 @@ fn prepared(status: u32, results: &HashMap<String, OwnedValue>) -> PrintPrepared
 /// `Print`'s `Response`, whose results are always empty.
 fn sent(status: u32) -> PrintSent { if status == 0 { PrintSent::Sent } else { PrintSent::NotConfirmed } }
 
+/// `ComposeEmail`'s `Response`. The GTK backend answers 2 when it couldn't start a mail program.
+fn composed(status: u32) -> EmailComposed {
+    match status {
+        0 => EmailComposed::Opened,
+        1 => EmailComposed::Cancelled,
+        n => EmailComposed::Unavailable(format!("the mail program couldn't open the message (portal response {n})")),
+    }
+}
+
+/// `ComposeEmail`'s options for `message` on a portal of `version`, with `attachments` its
+/// files' descriptors: addresses the portal would refuse the whole message for are left out,
+/// and so are `addresses`, `cc` and `bcc` before version 3, which only takes one `address`.
+fn email_options<'a>(handle_token: &'a str, message: &'a EmailMessage, version: u32, attachments: Vec<Fd<'a>>) -> HashMap<&'static str, Value<'a>> {
+    let mut map = HashMap::from([
+        ("handle_token", Value::from(handle_token)),
+        ("subject", Value::from(email::one_line_subject(&message.subject))),
+        ("body", Value::from(message.body.as_str())),
+    ]);
+    let to = email::valid_addresses(&message.to);
+    if version >= 3 {
+        for (key, list) in [("addresses", to), ("cc", email::valid_addresses(&message.cc)), ("bcc", email::valid_addresses(&message.bcc))] {
+            if !list.is_empty() { map.insert(key, Value::from(list)); }
+        }
+    } else if let Some(first) = to.into_iter().next() {
+        map.insert("address", Value::from(first));
+    }
+    if !attachments.is_empty() { map.insert("attachment_fds", Value::from(attachments)); }
+    map
+}
+
+/// The portal interface `step` asks, and what its errors call it.
+fn interface(step: &Step) -> (&'static str, &'static str) {
+    match step {
+        Step::Email(_) => (EMAIL_INTERFACE, "the email portal"),
+        _ => (INTERFACE, "the print portal"),
+    }
+}
+
 /// Why a step couldn't be asked: no portal or no Print backend is no service.
 fn dbus_error(step: &Step, e: zbus::Error) -> PrintAnswer {
     if portal::is_unavailable(&e) { step.no_service() } else { step.refused(&e.to_string()) }
@@ -136,7 +176,7 @@ async fn ask(step: &Step, parent: &str, reply: &async_channel::Sender<PrintAnswe
     let conn = match until_closed(reply, portal::timeout(RPC_TIMEOUT, Connection::session())).await? {
         Some(Ok(conn)) => conn,
         Some(Err(_)) => return Some(step.no_service()),
-        None => return Some(step.refused("the print portal timed out")),
+        None => return Some(step.refused(&format!("{} timed out", interface(step).1))),
     };
     let answer = ask_on(&conn, step, parent, reply).await;
     conn.close().await.ok();
@@ -144,19 +184,21 @@ async fn ask(step: &Step, parent: &str, reply: &async_channel::Sender<PrintAnswe
 }
 
 async fn ask_on(conn: &Connection, step: &Step, parent: &str, reply: &async_channel::Sender<PrintAnswer>) -> Option<PrintAnswer> {
+    let (interface, name) = interface(step);
+    let timed_out = || step.refused(&format!("{name} timed out"));
     let proxy = match until_closed(reply, portal::timeout(RPC_TIMEOUT, async {
         portal::register_app_id(conn).await;
-        Proxy::new(conn, DEST, PATH, INTERFACE).await
+        Proxy::new(conn, DEST, PATH, interface).await
     })).await? {
         Some(Ok(proxy)) => proxy,
         Some(Err(e)) => return Some(dbus_error(step, e)),
-        None => return Some(step.refused("the print portal timed out")),
+        None => return Some(timed_out()),
     };
     // A portal without the property is older than version 2; without a Print backend, the call
     // below says so. A portal that doesn't answer fails that call too, so this waits less.
     let version = until_closed(reply, portal::timeout(VERSION_TIMEOUT, proxy.get_property::<u32>("version"))).await?
         .and_then(Result::ok).unwrap_or(1);
-    let token = portal::next_token("print");
+    let token = portal::next_token(if matches!(step, Step::Email(_)) { "email" } else { "print" });
     let timeouts = || RequestTimeouts { rpc: RPC_TIMEOUT, response: None };
     let response = match step {
         Step::Prepare(options) => {
@@ -173,15 +215,26 @@ async fn ask_on(conn: &Connection, step: &Step, parent: &str, reply: &async_chan
             let body = (parent, job.title.as_str(), Fd::from(&fd), request_options(&token, job.setup.token, version));
             portal::request(conn, &proxy, &token, "Print", &body, timeouts(), reply.closed()).await
         }
+        Step::Email(message) => {
+            // Opened from their paths, as the portal reads each descriptor's path back.
+            let files = match message.attachments.iter().map(|path| std::fs::File::open(path).map_err(|e| (path, e))).collect::<Result<Vec<_>, _>>() {
+                Ok(files) => files,
+                Err((path, e)) => return Some(step.refused(&format!("couldn't open {}: {e}", path.display()))),
+            };
+            let fds: Vec<Fd<'_>> = files.iter().map(Fd::from).collect();
+            let body = (parent, email_options(&token, message, version, fds));
+            portal::request(conn, &proxy, &token, "ComposeEmail", &body, timeouts(), reply.closed()).await
+        }
     };
     Some(match (response, step) {
         (Ok((status, results)), Step::Prepare(_)) => PrintAnswer::Prepared(prepared(status, &results)),
         (Ok((status, _)), Step::Send(_)) => PrintAnswer::Sent(sent(status)),
+        (Ok((status, _)), Step::Email(_)) => PrintAnswer::Emailed(composed(status)),
         (Err(RequestError::Cancelled), _) => return None,
         (Err(RequestError::Dbus(e)), _) => dbus_error(step, e),
         (Err(RequestError::Unavailable), _) => step.no_service(),
-        (Err(RequestError::TimedOut), _) => step.refused("the print portal timed out"),
-        (Err(RequestError::Disconnected), _) => step.refused("the print portal disconnected"),
+        (Err(RequestError::TimedOut), _) => timed_out(),
+        (Err(RequestError::Disconnected), _) => step.refused(&format!("{name} disconnected")),
     })
 }
 

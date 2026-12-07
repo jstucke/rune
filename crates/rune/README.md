@@ -2645,6 +2645,34 @@ Ask for the desktop's print dialog from a handler, then send the PDF the reader 
   `PrintRequest::Send(&job)`) and answer with `Runtime::resolve_print_dialog(prepared)` and
   `Runtime::resolve_print_job(sent)`; `PrintSetup::new(settings, page_setup)` builds a choice.
 
+### A new email (`compose_email`)
+
+Open a new message in the desktop's mail program, for the reader to finish and send:
+
+```rust
+.on_press_tx(|s: &mut App, tx: &mut Tx| {
+    let message = EmailMessage { to: vec!["office@example.com".into()], subject: "Report".into(),
+        attachments: vec![s.report_path.clone()], ..Default::default() };
+    tx.compose_email(message, |s: &mut App, composed, _| if composed != EmailComposed::Opened { s.error = Some(format!("{composed:?}")) });
+})
+```
+
+- On Linux this is the XDG desktop portal's Email interface (`ComposeEmail`), with the window
+  as its parent. `Opened` means the mail program was asked to open it: whether it's sent isn't
+  reported. Other platforms, overlays, embedded views and the web answer `Unavailable`, a
+  desktop without the portal or its Email backend `NoService`.
+- The portal hands the mail program each attachment's path (`mailto:…&attachment=<path>`),
+  and mail programs read the file as late as sending it: keep attachments where they are
+  after the answer.
+- The portal refuses a whole message over one address that isn't valid (the HTML5 rule) or a
+  subject with a line break or over 200 characters, so Rune leaves such addresses out and puts
+  the subject on one line, cut to 200 characters. Before portal version 3 only the first `to`
+  address goes, and no cc or bcc.
+- It shares the print steps' queue: one at a time, ended as `Cancelled` when the window hides
+  or closes. Headless runs show it as `print` in `--tree` (`"step": "email"`); tests read it
+  with `Runtime::print_request()` (`PrintRequest::Email(&message)`) and answer with
+  `Runtime::resolve_email(composed)`.
+
 ### Dragging out to other apps (`drag_out`)
 
 `.drag_out(..)` makes an element a system drag source: drag it into Finder, Explorer, Mail or

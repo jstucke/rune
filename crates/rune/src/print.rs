@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crate::Tx;
+use crate::email::EmailComposed;
 #[cfg(doc)]
 use crate::runtime::RuntimeCore;
 
@@ -153,6 +154,8 @@ impl std::error::Error for PrintError {}
 pub enum PrintRequest<'a> {
     Prepare(&'a PrintOptions),
     Send(&'a PrintJob),
+    /// A new email ([`Tx::compose_email`]), which shares the print steps' queue.
+    Email(&'a crate::email::EmailMessage),
 }
 
 /// A step's answer, to the callback of the step that asked.
@@ -160,12 +163,14 @@ pub enum PrintRequest<'a> {
 pub(crate) enum PrintAnswer {
     Prepared(PrintPrepared),
     Sent(PrintSent),
+    Emailed(crate::email::EmailComposed),
 }
 
 #[derive(Clone)]
 pub(crate) enum Step {
     Prepare(Arc<PrintOptions>),
     Send(Arc<PrintJob>),
+    Email(Arc<crate::email::EmailMessage>),
 }
 
 impl Step {
@@ -174,6 +179,7 @@ impl Step {
         match self {
             Step::Prepare(_) => PrintAnswer::Prepared(PrintPrepared::NoService),
             Step::Send(_) => PrintAnswer::Sent(PrintSent::NotConfirmed),
+            Step::Email(_) => PrintAnswer::Emailed(EmailComposed::NoService),
         }
     }
 
@@ -183,6 +189,7 @@ impl Step {
         match self {
             Step::Prepare(_) => PrintAnswer::Prepared(PrintPrepared::Unavailable(why.into())),
             Step::Send(_) => PrintAnswer::Sent(PrintSent::NotConfirmed),
+            Step::Email(_) => PrintAnswer::Emailed(EmailComposed::Unavailable(why.into())),
         }
     }
 
@@ -190,6 +197,7 @@ impl Step {
         match self {
             Step::Prepare(_) => PrintAnswer::Prepared(PrintPrepared::Cancelled),
             Step::Send(_) => PrintAnswer::Sent(PrintSent::NotConfirmed),
+            Step::Email(_) => PrintAnswer::Emailed(EmailComposed::Cancelled),
         }
     }
 
@@ -197,6 +205,7 @@ impl Step {
         match self {
             Step::Prepare(options) => PrintRequest::Prepare(options),
             Step::Send(job) => PrintRequest::Send(job),
+            Step::Email(message) => PrintRequest::Email(message),
         }
     }
 
@@ -204,6 +213,7 @@ impl Step {
         match self {
             Step::Prepare(options) => serde_json::json!({ "step": "dialog", "title": options.title }),
             Step::Send(job) => serde_json::json!({ "step": "job", "title": job.title, "bytes": job.bytes.len() }),
+            Step::Email(message) => serde_json::json!({ "step": "email", "subject": message.subject, "attachments": message.attachments.len() }),
         }
     }
 }
@@ -302,7 +312,7 @@ impl Tx {
     /// without a print service, or `Unavailable` when no dialog could show for another reason:
     /// a platform other than Linux, or a print already in progress. Send the job from `on_answer` with [`Tx::print_pdf`].
     pub fn prepare_print<S: 'static>(&mut self, options: PrintOptions, on_answer: impl FnOnce(&mut S, PrintPrepared, &mut Tx) + 'static) {
-        self.print_step(Step::Prepare(Arc::new(options)), move |s: &mut S, answer, tx| {
+        self.portal_step(Step::Prepare(Arc::new(options)), move |s: &mut S, answer, tx| {
             if let PrintAnswer::Prepared(prepared) = answer { on_answer(s, prepared, tx); }
         });
     }
@@ -311,12 +321,13 @@ impl Tx {
     /// dialog, without showing it again. `on_answer` runs, as an action on a later frame, with
     /// how the hand-off went.
     pub fn print_pdf<S: 'static>(&mut self, job: PrintJob, on_answer: impl FnOnce(&mut S, PrintSent, &mut Tx) + 'static) {
-        self.print_step(Step::Send(Arc::new(job)), move |s: &mut S, answer, tx| {
+        self.portal_step(Step::Send(Arc::new(job)), move |s: &mut S, answer, tx| {
             if let PrintAnswer::Sent(sent) = answer { on_answer(s, sent, tx); }
         });
     }
 
-    fn print_step<S: 'static>(&mut self, step: Step, on_answer: impl FnOnce(&mut S, PrintAnswer, &mut Tx) + 'static) {
+    /// Queues `step`, the print steps' or an email's ([`Tx::compose_email`]).
+    pub(crate) fn portal_step<S: 'static>(&mut self, step: Step, on_answer: impl FnOnce(&mut S, PrintAnswer, &mut Tx) + 'static) {
         let on_answer: AnswerFn = Box::new(move |s, answer, tx| {
             // None once the playground has dropped the stage that asked.
             if let Some(s) = s.cast::<S>() { on_answer(s, answer, tx); }

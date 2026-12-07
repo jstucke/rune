@@ -91,3 +91,55 @@ fn no_portal_or_no_print_backend_is_no_service() {
     }));
     assert!(matches!(dbus_error(&job, fdo(fdo::Error::ServiceUnknown("portal".into()))), PrintAnswer::Sent(PrintSent::NotConfirmed)));
 }
+
+fn email() -> EmailMessage {
+    EmailMessage {
+        to: vec!["a@b.com".into(), "not an address".into(), "c@d.org".into()],
+        cc: vec!["e@f.net".into()],
+        bcc: vec!["bad@".into()],
+        subject: "Trip\nBerlin".into(),
+        body: "Line 1\nLine 2".into(),
+        attachments: Vec::new(),
+    }
+}
+
+#[test]
+fn email_options_leave_out_what_the_portal_would_refuse_the_message_for() {
+    let message = email();
+    let options = email_options("t1", &message, 4, Vec::new());
+    assert_eq!(options.get("handle_token"), Some(&Value::from("t1")));
+    assert_eq!(options.get("addresses"), Some(&Value::from(vec!["a@b.com", "c@d.org"])));
+    assert_eq!(options.get("cc"), Some(&Value::from(vec!["e@f.net"])));
+    assert!(!options.contains_key("bcc"), "no valid bcc address");
+    assert_eq!(options.get("subject"), Some(&Value::from("Trip Berlin")));
+    assert_eq!(options.get("body"), Some(&Value::from("Line 1\nLine 2")), "the body keeps its lines");
+    assert!(!options.contains_key("address") && !options.contains_key("attachment_fds"));
+}
+
+#[test]
+fn before_version_3_the_email_goes_to_the_first_address_alone() {
+    let message = email();
+    let options = email_options("t1", &message, 2, Vec::new());
+    assert_eq!(options.get("address"), Some(&Value::from("a@b.com")));
+    assert!(!options.contains_key("addresses") && !options.contains_key("cc"));
+    let none = EmailMessage { subject: "s".into(), ..Default::default() };
+    assert!(!email_options("t1", &none, 2, Vec::new()).contains_key("address"));
+    assert!(!email_options("t1", &none, 4, Vec::new()).contains_key("addresses"));
+}
+
+#[test]
+fn attachments_go_as_descriptors() {
+    let file = std::fs::File::open("Cargo.toml").unwrap();
+    let message = email();
+    let options = email_options("t1", &message, 4, vec![Fd::from(&file)]);
+    let Some(Value::Array(fds)) = options.get("attachment_fds") else { panic!("an array of descriptors") };
+    assert_eq!(fds.len(), 1);
+    assert_eq!(fds.element_signature().to_string(), "h");
+}
+
+#[test]
+fn the_compose_response_reads_success_cancel_and_failure() {
+    assert_eq!(composed(0), EmailComposed::Opened);
+    assert_eq!(composed(1), EmailComposed::Cancelled);
+    assert!(matches!(composed(2), EmailComposed::Unavailable(why) if why.contains("mail program")));
+}

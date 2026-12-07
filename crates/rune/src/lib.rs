@@ -28,6 +28,7 @@ pub mod compose;
 pub mod credentials;
 pub mod drag_out;
 pub mod el;
+pub mod email;
 pub mod file_dialog;
 #[cfg(feature = "hot")]
 pub mod hot;
@@ -316,6 +317,8 @@ pub use print::PrintRequest;
 pub use print::PrintSent;
 pub use print::PrintSettings;
 pub use print::PrintSetup;
+pub use email::EmailComposed;
+pub use email::EmailMessage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use quit::exit_deadline;
 pub use quit::fast_exit;

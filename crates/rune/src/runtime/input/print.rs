@@ -1,4 +1,5 @@
 use super::*;
+use crate::email::EmailComposed;
 use crate::print::{PrintAnswer, PrintError, PrintPrepared, PrintRequest, PrintSent, Request, Step};
 
 impl RuntimeCore {
@@ -21,6 +22,14 @@ impl RuntimeCore {
         Ok(())
     }
 
+    /// Answers the new email asked for with [`Tx::compose_email`] as the portal would; see
+    /// [`RuntimeCore::resolve_print_dialog`].
+    pub fn resolve_email(&mut self, composed: crate::email::EmailComposed) -> Result<(), PrintError> {
+        let id = self.print_step_id(|r| matches!(r, PrintRequest::Email(_)), "no email is being composed")?;
+        self.answer_print(id, PrintAnswer::Emailed(composed));
+        Ok(())
+    }
+
     fn print_step_id(&self, is: impl Fn(PrintRequest<'_>) -> bool, none: &str) -> Result<u64, PrintError> {
         match (self.host.print.step.request(), self.host.print.step.id()) {
             (Some(request), Some(id)) if is(request) => Ok(id),
@@ -39,6 +48,7 @@ impl RuntimeCore {
         } else if self.host.print.step.is_open() {
             Some(match self.host.print.step.request() {
                 Some(PrintRequest::Prepare(_)) => "a print dialog is already open",
+                Some(PrintRequest::Email(_)) => "an email is being composed",
                 _ => "a print job is being sent",
             })
         } else {
@@ -49,7 +59,11 @@ impl RuntimeCore {
             self.frame.queue.push(Action::Print(id, request.step.refused(why)));
             return;
         }
-        self.trace_event(if matches!(request.step, Step::Prepare(_)) { "print:dialog" } else { "print:job" });
+        self.trace_event(match request.step {
+            Step::Prepare(_) => "print:dialog",
+            Step::Send(_) => "print:job",
+            Step::Email(_) => "print:email",
+        });
         self.host.print.step = crate::print::StepState::Requested(crate::print::Pending { id, step: request.step });
     }
 
@@ -79,6 +93,10 @@ impl RuntimeCore {
             PrintAnswer::Prepared(PrintPrepared::Unavailable(_)) => "unavailable",
             PrintAnswer::Sent(PrintSent::Sent) => "sent",
             PrintAnswer::Sent(PrintSent::NotConfirmed) => "not-confirmed",
+            PrintAnswer::Emailed(EmailComposed::Opened) => "email-opened",
+            PrintAnswer::Emailed(EmailComposed::Cancelled) => "email-cancel",
+            PrintAnswer::Emailed(EmailComposed::NoService) => "email-no-service",
+            PrintAnswer::Emailed(EmailComposed::Unavailable(_)) => "email-unavailable",
         }));
         f(app.states(), answer, one);
         true
