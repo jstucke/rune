@@ -183,6 +183,15 @@ impl Step {
         }
     }
 
+    /// [`Step::refused`] for a reason shared by every step and worded for printing (`cannot
+    /// print while the window is hidden`): an email's says "email" instead.
+    pub(crate) fn refused_host(&self, print_why: &str) -> PrintAnswer {
+        match self {
+            Step::Email(_) => self.refused(&print_why.replace("printing", "email").replace("print", "email")),
+            _ => self.refused(print_why),
+        }
+    }
+
     /// The answer when this step can't happen, or must end now: `why` for a dialog, and not
     /// confirmed for a job.
     pub(crate) fn refused(&self, why: &str) -> PrintAnswer {
@@ -374,7 +383,7 @@ fn show_over(step: Step, window: &winit::window::Window) -> Pin<Box<dyn Future<O
     #[cfg(not(all(target_os = "linux", feature = "dbus")))]
     {
         let _ = window;
-        Box::pin(std::future::ready(step.refused("printing isn't available on this platform")))
+        Box::pin(std::future::ready(step.refused_host("printing isn't available on this platform")))
     }
 }
 

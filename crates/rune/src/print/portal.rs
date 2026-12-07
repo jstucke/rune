@@ -155,7 +155,7 @@ pub(super) fn show(step: Step, window: &winit::window::Window) -> impl Future<Ou
     async move {
         let _parent = parent;
         if let Err(e) = spawned { return step.refused(&e); }
-        result.recv().await.unwrap_or_else(|_| step.refused("print worker stopped"))
+        result.recv().await.unwrap_or_else(|_| step.refused_host("print worker stopped"))
     }
 }
 

@@ -43,9 +43,13 @@ impl RuntimeCore {
         self.host.print.next += 1;
         let id = self.host.print.next;
         self.host.print.answers.push((id, request.on_answer));
-        let refuse = if self.host.native_overlay {
-            Some("overlays cannot print")
-        } else if self.host.print.step.is_open() {
+        if self.host.native_overlay {
+            let answer = request.step.refused_host("overlays cannot print");
+            self.trace_event("print:refused:overlay");
+            self.frame.queue.push(Action::Print(id, answer));
+            return;
+        }
+        let refuse = if self.host.print.step.is_open() {
             Some(match self.host.print.step.request() {
                 Some(PrintRequest::Prepare(_)) => "a print dialog is already open",
                 Some(PrintRequest::Email(_)) => "an email is being composed",
@@ -79,7 +83,7 @@ impl RuntimeCore {
     /// Answers a step this host can't start with `why`.
     pub(crate) fn refuse_print(&mut self, why: &str) {
         if let Some((id, step)) = self.take_print() {
-            self.answer_print(id, step.refused(why));
+            self.answer_print(id, step.refused_host(why));
         }
     }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::print::{PrintPrepared, PrintRequest};
+use std::sync::Arc;
 use crate::{Cx, El, Env, Runtime, el};
 
 #[test]
@@ -64,4 +65,16 @@ fn a_second_request_while_one_is_open_is_refused() {
     rt.frame(3.0 / 60.0);
     assert_eq!(rt.state.answers, [EmailComposed::Unavailable("an email is being composed".into())]);
     assert_eq!(rt.print_request(), Some(PrintRequest::Email(&message())), "the first one stays open");
+}
+
+#[test]
+fn reasons_shared_with_printing_say_email() {
+    let step = Step::Email(Arc::new(message()));
+    let PrintAnswer::Emailed(EmailComposed::Unavailable(why)) = step.refused_host("cannot print while the window is hidden") else { panic!() };
+    assert_eq!(why, "cannot email while the window is hidden");
+    let PrintAnswer::Emailed(EmailComposed::Unavailable(why)) = step.refused_host("printing isn't available on this platform") else { panic!() };
+    assert_eq!(why, "email isn't available on this platform");
+    let print = Step::Prepare(Arc::new(crate::print::PrintOptions::default()));
+    let PrintAnswer::Prepared(PrintPrepared::Unavailable(why)) = print.refused_host("overlays cannot print") else { panic!() };
+    assert_eq!(why, "overlays cannot print");
 }
